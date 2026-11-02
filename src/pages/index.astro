@@ -1,16 +1,150 @@
 ---
+import '../styles/global.css';
+import { STOPS } from '../scripts/track';
+import { PENDIENTE, pilares, areas, horarios, lugares, cantico, equipo, red, album } from '../data/pu';
+
+const wa = PENDIENTE.whatsapp ? `https://wa.me/${PENDIENTE.whatsapp}` : null;
 ---
 
-<html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<link rel="icon" href="/favicon.ico" />
-		<meta name="viewport" content="width=device-width" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Astro</title>
-	</head>
-	<body>
-		<h1>Astro</h1>
-	</body>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="generator" content={Astro.generator} />
+    <title>Pastoral Universitaria · UAJMS</title>
+    <meta name="description" content="Pastoral Universitaria de la Universidad Autónoma Juan Misael Saracho, Tarija. Fe, formación, servicio y comunidad en el campus." />
+    <meta name="theme-color" content="#0b0810" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant:ital,wght@0,400..700;1,300..600&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="world" aria-hidden="true"></canvas>
+
+    <a class="wordmark" href="#umbral"><span>PU</span> UAJMS</a>
+
+    <nav class="rail" aria-label="Recorrido por la Pastoral">
+      <ol>
+        {STOPS.map((s, i) => (
+          <li><a href={`#${s.id}`} data-go={i}>{s.label}</a></li>
+        ))}
+      </ol>
+      <span class="rail__track" aria-hidden="true"><span class="rail__fill"></span></span>
+    </nav>
+
+    <main class="stops">
+      <section id="umbral" class="stop stop--hero" data-stop>
+        <div class="stop__inner">
+          <p class="kicker">Universidad Autónoma Juan Misael Saracho · Tarija</p>
+          <h1>Pastoral<br /><em>Universitaria</em></h1>
+          <p class="lede">La presencia de la Iglesia en el campus. Un lugar de encuentro donde la fe y la ciencia no se oponen: se complementan.</p>
+        </div>
+      </section>
+
+      <section id="nave" class="stop stop--lead" data-stop>
+        <div class="stop__inner">
+          <h2>Un espacio para encontrarte</h2>
+          <p>La PU promueve la formación humana, celebra la fe y la profundiza de manera reflexiva, acompaña espiritualmente a todos y anima la actividad misionera, al servicio de toda la comunidad universitaria.</p>
+          <p class="quiet">La ciencia sin fe, sin valores y sin ética puede volverse contra la humanidad. Por eso acompañamos para que el aprendizaje intelectual vaya unido a los valores <span class="ref">(GS 57)</span>.</p>
+        </div>
+      </section>
+
+      <section id="pilares" class="stop stop--trail" data-stop>
+        <div class="stop__inner">
+          <h2>Lo que nos sostiene</h2>
+          <ol class="pillars">
+            {pilares.map((p) => (
+              <li><span class="ref">{p.cita}</span>{p.titulo}</li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      <section id="vitral" class="stop stop--split" data-stop>
+        <div class="stop__inner">
+          <h2>Cinco luces,<br />una comunidad</h2>
+          <div class="petals" role="group" aria-label="Elige una luz">
+            {areas.map((a, k) => (
+              <button type="button" style={`--petal: var(--petal-${k})`} aria-label={a.nombre} aria-pressed="false" data-petal={k}></button>
+            ))}
+          </div>
+          <ol class="areas">
+            {areas.map((a, k) => (
+              <li style={`--petal: var(--petal-${k})`} tabindex="0">
+                <h3>{a.nombre}</h3>
+                <div class="areas__body"><div>
+                  <p>{a.texto}</p>
+                  <p class="meta">{a.meta}</p>
+                </div></div>
+              </li>
+            ))}
+          </ol>
+          <p class="hint">Mueve el cursor sobre el vitral: tú guías la luz.</p>
+          <p class="hint hint--touch">Toca un color o un pétalo del vitral para elegir una luz.</p>
+        </div>
+      </section>
+
+      <section id="altar" class="stop stop--center" data-stop>
+        <div class="stop__inner">
+          <h2>La puerta está abierta</h2>
+          <dl class="hours">
+            {horarios.map((h) => (
+              <div><dt>{h.que}</dt><dd>{h.cuando}</dd></div>
+            ))}
+          </dl>
+          <ul class="places">{lugares.map((l) => <li>{l}</li>)}</ul>
+        </div>
+      </section>
+
+      <section id="cantico" class="stop stop--lead" data-stop>
+        <div class="stop__inner">
+          <h2 class="sr-only">Hermano Sol, hermana Luna</h2>
+          <ol class="canticle">{cantico.map((l) => <li>{l}</li>)}</ol>
+          <p class="quiet">Programa <strong>Hermano Sol y hermana Luna</strong>: prácticas ecológicas en el campus y diálogo con la investigación en sostenibilidad, en el espíritu de <em>Laudato si’</em>. Y <strong>ayuda social</strong> para los estudiantes más vulnerables <span class="ref">(Mt 25,40)</span>.</p>
+        </div>
+      </section>
+
+      <section id="tarija" class="stop stop--close" data-stop>
+        <div class="stop__inner">
+          <h2>Ven al oratorio</h2>
+          <p>Una Iglesia en salida, hecha por jóvenes que contagian a otros jóvenes. Somos parte de una red que cruza Tarija y Bolivia.</p>
+          <ul class="net">{red.map((r) => <li><strong>{r.nombre}</strong> {r.texto}</li>)}</ul>
+          <div class="cta-row">
+            {wa
+              ? <a class="cta" href={wa} target="_blank" rel="noopener">Escríbenos por WhatsApp</a>
+              : <span class="cta cta--pending" title="Completa PENDIENTE.whatsapp en src/data/pu.ts">WhatsApp [por confirmar]</span>}
+            <a class="cta-alt" href="#altar">Ver horarios</a>
+            <a class="cta-alt" href="#album">Ver álbum</a>
+          </div>
+          <details class="team">
+            <summary>Equipo de la PU</summary>
+            <ul>{equipo.map((e) => <li>{e} · <span class="pending">{PENDIENTE.nombre}</span></li>)}</ul>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <div class="spacer" aria-hidden="true"></div>
+
+    <section id="album" class="album" aria-labelledby="album-title">
+      <h2 id="album-title">Álbum de la Pastoral</h2>
+      <p class="quiet">Momentos de la comunidad en el campus.</p>
+      <ul class="album__grid">
+        {album.map((a) => (
+          <li><figure>
+            {a.foto
+              ? <img src={`/album/${a.foto}`} alt={a.pie} loading="lazy" decoding="async" />
+              : <div class="album__slot" aria-hidden="true">Foto por agregar</div>}
+            <figcaption>{a.pie}</figcaption>
+          </figure></li>
+        ))}
+      </ul>
+    </section>
+
+    <script>
+      import { boot } from '../scripts/main';
+      boot();
+    </script>
+  </body>
 </html>
