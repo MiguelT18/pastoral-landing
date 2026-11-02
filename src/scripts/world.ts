@@ -8,6 +8,7 @@ import { STOPS, camU, curveT, localT, locate, ramp, smooth } from './track';
 import { build, NAVE, ROSE, ROSE_R, TAU_Y } from './models';
 import { separate } from './collide';
 import type { Quality } from './quality';
+import { skyAt } from './daylight';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 // Camera position, look target and route position u (stop index; fractions are waypoints between stops).
@@ -38,10 +39,11 @@ export function createWorld(canvas: HTMLCanvasElement, { mobile, reduced, q }: {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.18;
-  scene.add(new THREE.HemisphereLight(0x3b4a7e, 0x140d08, 0.5));
+  const hemi = new THREE.HemisphereLight(0x3b4a7e, 0x140d08, 0.5);
+  scene.add(hemi);
   const moon = new THREE.DirectionalLight(0xaab8ff, 0.9);
   moon.position.set(-30, 40, 25);
-  moon.target.position.set(0, 0, -18);
+  moon.target.position.set(0, 0, -22);
   scene.add(moon, moon.target);
   if (q.shadows) {
     // moon shadows give the chapel volume; high tier only
@@ -50,8 +52,9 @@ export function createWorld(canvas: HTMLCanvasElement, { mobile, reduced, q }: {
     // nothing that casts a shadow moves (tree sway is vertex-only), so the map is baked once below
     renderer.shadowMap.autoUpdate = false;
     moon.castShadow = true;
-    moon.shadow.mapSize.set(1024, 1024);
-    Object.assign(moon.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 140 });
+    // the whole wood, not just the chapel: baked only when the light moves, so the size costs nothing per frame
+    moon.shadow.mapSize.set(2048, 2048);
+    Object.assign(moon.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 1, far: 180 });
     moon.shadow.bias = -0.0006;
     moon.shadow.normalBias = 0.03;
   }
@@ -124,6 +127,73 @@ export function createWorld(canvas: HTMLCanvasElement, { mobile, reduced, q }: {
     resize();
   }
 
+  // ---- time of day: the visitor's clock sets morning, afternoon or night (?h=7.5 forces an hour)
+  const forced = parseFloat(new URLSearchParams(location.search).get('h') ?? '');
+  const hourOverride = Number.isFinite(forced) ? forced : undefined;
+  let sky = skyAt(new Date(), hourOverride);
+  let skyAge = -Infinity, indoor = 0, lastDaylight = 0;
+  const C = (h: number) => new THREE.Color(h);
+  const LIGHT = { night: C(0xaab8ff), gold: C(0xffb070), day: C(0xfff2dc) };
+  const HEMI_SKY = { night: C(0x3b4a7e), day: C(0x9cc4ff) }, HEMI_GND = { night: C(0x140d08), day: C(0x4a4230) };
+  // fog by day is aerial perspective, thin and horizon-coloured; a morning mist is pale gold, dusk air warm and dark so it never bleaches the trees
+  const FOG = { night: C(0x0a0710), morning: C(0xb7a28e), dusk: C(0x7d6458), day: C(0x8fa3b8) };
+  const GROUND = { night: C(0x2a2730), day: C(0xd9d9d9) };
+  let morningMist = 0;
+  const NIGHT_DIR = moon.position.clone().sub(moon.target.position).normalize(); // the art-directed moonlight
+  const lightDir = new THREE.Vector3(), bakedDir = NIGHT_DIR.clone();
+  const fog = scene.fog as THREE.FogExp2;
+  const lampGlass0 = w.lamps.glass.emissiveIntensity;
+  function daylight(now: number, time: number) {
+    if (now - skyAge > 1000) {
+      skyAge = now;
+      sky = skyAt(new Date(), hourOverride);
+      w.sky.set(sky);
+      w.contact.update(sky.sun, sky.day);
+      document.documentElement.dataset.phase = sky.day < 0.5 ? 'night' : sky.golden > 0.5 ? 'golden' : 'day';
+    }
+    // the sky turns about the south celestial pole: the real hour sets where it starts, then a slow visible drift
+    const hours = hourOverride ?? new Date().getHours() + new Date().getMinutes() / 60;
+    w.sky.spin(((hours - 12) * 15 * Math.PI) / 180 + (reduced ? 0 : time * 0.0087));
+
+    // indoors the chapel keeps its candlelight: the daylight outside only reaches it faintly
+    const ease = reduced ? 1 : Math.min(1, (now - lastDaylight) / 350); // ~1/3 s, whatever the frame rate
+    lastDaylight = now;
+    indoor += ((w.outside.visible ? 0 : 1) - indoor) * ease;
+    const k = 1 - 0.85 * indoor;
+    const d = sky.day * k, g = sky.golden * k;
+    moon.color.copy(LIGHT.night).lerp(LIGHT.day, d).lerp(LIGHT.gold, g);
+    moon.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.9, 2.4, d), 1.8, g);
+    hemi.color.copy(HEMI_SKY.night).lerp(HEMI_SKY.day, d);
+    hemi.groundColor.copy(HEMI_GND.night).lerp(HEMI_GND.day, d);
+    hemi.intensity = THREE.MathUtils.lerp(0.5, 0.8, d);
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.18, 0.3, d);
+    const east = sky.sun[2] < 0;
+    morningMist = east ? sky.golden * (1 - indoor) : 0;
+    fog.color.copy(FOG.night).lerp(FOG.day, d).lerp(east ? FOG.morning : FOG.dusk, g * 0.8);
+    w.ground.color.copy(GROUND.night).lerp(GROUND.day, sky.day);
+    // contact shadows: real ones exist on the high tier, so the discs only add a little there
+    w.contact.mat.opacity = (0.25 + 0.2 * sky.day) * (q.shadows ? 0.5 : 1);
+
+    // by day the light comes from the sun (never grazing below 9°, or the shadows run off the map)
+    if (sky.sun[1] > -0.05) lightDir.set(sky.sun[0], Math.max(sky.sun[1], 0.16), sky.sun[2]).normalize();
+    else lightDir.copy(NIGHT_DIR);
+    moon.position.copy(moon.target.position).addScaledVector(lightDir, 60);
+    // re-bake only from outside: indoors the trees are hidden and would drop out of the map
+    if (q.shadows && w.outside.visible && lightDir.angleTo(bakedDir) > 0.009) {
+      bakedDir.copy(lightDir);
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    // street lamps and the town go dark by day; the closing lantern stays lit
+    const n = sky.night;
+    w.lamps.glass.emissiveIntensity = lampGlass0 * (0.08 + 0.92 * n);
+    for (const s of w.lamps.glows) (s.material as THREE.SpriteMaterial).opacity = 0.9 * n;
+    w.lamps.poolMat.opacity = 0.32 * n;
+    w.lamps.light.intensity = 10 * n;
+    w.valley.cityNight.value = n;
+    w.valley.cityGlow.opacity = 0.09 * n;
+  }
+
   function update(p: number, time: number, activePetal: number) {
     const u = camU(p);
     const s = curveT(KNOTS, u);
@@ -151,7 +221,10 @@ export function createWorld(canvas: HTMLCanvasElement, { mobile, reduced, q }: {
     w.door.spill.opacity = 0.5 * open;
 
     w.skyGroup.position.copy(camera.position);
+    daylight(performance.now(), time);
     (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.026, 0.0028, smooth(u, 4.25, 5));
+    // clear air by day: night fog density would turn the whole campus to milk once it is lit
+    (scene.fog as THREE.FogExp2).density *= THREE.MathUtils.lerp(1, 0.12, sky.day * (1 - indoor)) + 0.25 * morningMist;
     w.dust.uniforms.uTime.value = time;
     w.skyTime.value = time;
     w.wind.value = time;

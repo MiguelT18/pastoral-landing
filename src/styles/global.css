@@ -68,6 +68,11 @@ html:not(.has-world) body { background: radial-gradient(120% 80% at 50% 0%, #2a1
 .rail a:hover, .rail a[aria-current] { opacity: 1; color: var(--ink); }
 .rail a[aria-current] { color: var(--accent); }
 .rail__track { width: 1px; background: rgb(244 234 216 / 0.18); position: relative; }
+/* daytime sky behind the rail and wordmark: a soft shade keeps them legible */
+.rail::before { content: ''; position: absolute; inset: -80px -70px; z-index: -1; background: radial-gradient(closest-side, rgb(var(--scrim) / 0.5), rgb(var(--scrim) / 0.3) 55%, transparent); opacity: 0; transition: opacity 1.2s; pointer-events: none; }
+:root:is([data-phase='day'], [data-phase='golden']) .rail::before { opacity: 1; }
+:root:is([data-phase='day'], [data-phase='golden']) .rail a { opacity: 0.85; }
+:root:is([data-phase='day'], [data-phase='golden']) .wordmark { text-shadow: 0 0 14px rgb(var(--scrim) / 0.9), 0 0 4px rgb(var(--scrim) / 0.7); }
 .rail__fill { position: absolute; inset: 0; background: var(--accent); transform-origin: top; transform: scaleY(var(--fill, 0)); }
 
 /* stops: a readable document by default (no JS, no WebGL, reduced motion) */
@@ -85,6 +90,13 @@ html:not(.has-world) body { background: radial-gradient(120% 80% at 50% 0%, #2a1
 .stop--trail::before, .stop--split::before { background: linear-gradient(to left, var(--s) 0%, var(--m) 44%, transparent 72%); }
 .stop--center::before { background: linear-gradient(to top, var(--s) 0%, var(--m) 38%, transparent 66%); }
 .stop--hero::before { background: linear-gradient(to top right, var(--s) 0%, var(--m) 32%, transparent 60%); }
+/* daylight: a bright sky behind the copy needs a denser, wider shade */
+:root:is([data-phase='day'], [data-phase='golden']) .stop::before { --s: rgb(var(--scrim) / 0.94); --m: rgb(var(--scrim) / 0.84); }
+@media (min-width: 761px) {
+  :root:is([data-phase='day'], [data-phase='golden']) .stop--hero::before { background: linear-gradient(to top right, var(--s) 0%, var(--m) 42%, transparent 76%); }
+  :root:is([data-phase='day'], [data-phase='golden']) :is(.stop--lead, .stop--close)::before { background: linear-gradient(to right, var(--s) 0%, var(--m) 55%, transparent 90%); }
+  :root:is([data-phase='day'], [data-phase='golden']) .stop--center::before { background: linear-gradient(to top, var(--s) 0%, var(--m) 60%, rgb(var(--scrim) / 0.6) 100%); }
+}
 .stop--trail { justify-content: flex-end; }
 .stop--hero { align-items: flex-end; }
 .stop--hero .stop__inner { max-width: 760px; }
@@ -170,6 +182,7 @@ html:not(.flight) .areas h3 { color: var(--ink); }
 .team { margin-top: 1.6em; font-size: 0.9rem; color: var(--ink-soft); }
 .team summary { cursor: pointer; color: var(--ink); min-height: 44px; display: flex; align-items: center; }
 .team ul { padding-left: 1.1em; margin: 0.4em 0 0; }
+:root:is([data-phase='day'], [data-phase='golden']) .team ul { color: var(--ink); }
 
 /* phone: copy anchors to the bottom over a scrim, rail becomes a top strip */
 @media (max-width: 760px) {
@@ -181,6 +194,7 @@ html:not(.flight) .areas h3 { color: var(--ink); }
   .rail__fill { transform-origin: left; transform: scaleX(var(--fill, 0)); }
   .stop, .stop--trail, .stop--split, .stop--center { justify-content: flex-start; align-items: flex-end; text-align: left; padding: 72px var(--gutter) 84px; }
   .stop::before { background: linear-gradient(to top, rgb(var(--scrim) / 0.9) 0%, rgb(var(--scrim) / 0.8) 50%, rgb(var(--scrim) / 0.55) 75%, transparent 100%) !important; }
+  :root:is([data-phase='day'], [data-phase='golden']) .stop::before { background: linear-gradient(to top, rgb(var(--scrim) / 0.94) 0%, rgb(var(--scrim) / 0.88) 55%, rgb(var(--scrim) / 0.8) 85%, rgb(var(--scrim) / 0.7) 100%) !important; }
   h2 { font-size: clamp(1.7rem, 8vw, 2.4rem); }
   /* safety net: copy taller than the screen scrolls inside its layer instead of being cut off at the top */
   .hours { grid-template-columns: 1fr; margin-bottom: 1.2em; }

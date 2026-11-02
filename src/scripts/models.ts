@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Q, type Quality } from './quality';
+import { POLE, type Vec3 } from './daylight';
 
 // World layout: facade at z=0, nave runs to the back wall at z=-40, Tarija valley beyond.
 export const NAVE = { w: 12, h: 11, back: -40 };
@@ -135,41 +136,55 @@ function moonTexture() {
 function sky(scene: THREE.Scene, mobile: boolean) {
   const group = new THREE.Group();
   const time = { value: 0 };
-  const moonDir = MOON_POS.clone().normalize();
+  const u = {
+    uTime: time,
+    uMoon: { value: MOON_POS.clone().normalize() },
+    uSun: { value: new THREE.Vector3(0, -1, 0) },
+    uBand: { value: BAND.clone() },
+    uDay: { value: 0 },
+    uGold: { value: 0 },
+  };
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(480, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { uTime: time, uMoon: { value: moonDir }, uBand: { value: BAND } },
+      uniforms: u,
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `uniform float uTime; uniform vec3 uMoon; uniform vec3 uBand; varying vec3 vDir;
+      fragmentShader: `uniform float uTime; uniform vec3 uMoon; uniform vec3 uSun; uniform vec3 uBand; uniform float uDay; uniform float uGold; varying vec3 vDir;
         ${SKY_NOISE}
         void main(){
           vec3 d = normalize(vDir);
-          float h = d.y;
-          // deep indigo zenith down to a hazier violet horizon
-          vec3 col = mix(vec3(0.05, 0.042, 0.078), vec3(0.004, 0.007, 0.026), pow(smoothstep(-0.02, 0.75, h), 0.55));
-          // dawn behind the valley (-z)
-          float az = max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), vec3(0.0, 0.0, -1.0)), 0.0);
-          vec3 dawn = vec3(1.0, 0.42, 0.16) * pow(az, 5.0) * exp(-max(h, 0.0) * 7.0) * 0.6
-                    + vec3(0.32, 0.16, 0.3) * pow(az, 2.0) * exp(-max(h, 0.0) * 3.0) * 0.07;
-          col += dawn;
+          float h = d.y, night = 1.0 - uDay;
+          // night: deep indigo zenith down to a hazier violet horizon; day: pale horizon up to a clear blue
+          vec3 nightCol = mix(vec3(0.05, 0.042, 0.078), vec3(0.004, 0.007, 0.026), pow(smoothstep(-0.02, 0.75, h), 0.55));
+          vec3 dayCol = mix(vec3(0.62, 0.70, 0.82), vec3(0.13, 0.28, 0.62), pow(smoothstep(-0.02, 0.7, h), 0.6));
+          vec3 col = mix(nightCol, dayCol, uDay);
+          // warm band on the horizon: toward the sun at dawn and dusk, the town glow over the valley (-z) at night
+          vec3 sunH = normalize(vec3(uSun.x, 0.0, uSun.z) + 1e-5);
+          vec3 glowDir = normalize(mix(vec3(0.0, 0.0, -1.0), sunH, clamp(uGold + uDay, 0.0, 1.0)) + 1e-5);
+          float az = max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), glowDir), 0.0);
+          vec3 warm = (vec3(1.0, 0.42, 0.16) * pow(az, 5.0) * exp(-max(h, 0.0) * 7.0) * 0.6
+                    + vec3(0.32, 0.16, 0.3) * pow(az, 2.0) * exp(-max(h, 0.0) * 3.0) * 0.07) * (night + uGold * 2.2);
+          col += warm;
+          // the sun's own glare, white by day, orange low on the horizon
+          float s = max(dot(d, uSun), 0.0);
+          col += mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.25), uGold) * (pow(s, 900.0) * 1.6 + pow(s, 16.0) * 0.08 + pow(s, 3.0) * 0.05 * uGold) * smoothstep(-0.12, 0.02, uSun.y);
           // moonlit aureole
           float m = max(dot(d, uMoon), 0.0);
-          vec3 moonGlow = vec3(0.5, 0.58, 0.85) * (pow(m, 60.0) * 0.3 + pow(m, 8.0) * 0.035);
+          vec3 moonGlow = vec3(0.5, 0.58, 0.85) * (pow(m, 60.0) * 0.3 + pow(m, 8.0) * 0.035) * night * smoothstep(-0.05, 0.05, uMoon.y);
           col += moonGlow;
-          // Milky Way: noisy band with darker dust lanes along its spine
+          // Milky Way: noisy band with darker dust lanes along its spine; only after dark
           float b = dot(d, uBand);
           float mw = fbm(d * 4.0) * 0.6 + fbm(d * 12.0) * 0.4;
           float lane = smoothstep(0.45, 0.72, fbm(d * 7.0 + 3.0)) * exp(-b * b * 180.0);
           float milky = exp(-b * b * 26.0) * smoothstep(0.3, 0.85, mw) * (1.0 - 0.85 * lane) * smoothstep(0.0, 0.3, h);
-          col += vec3(0.16, 0.16, 0.22) * milky * 0.32;
-          // clouds take the light of the moon and the dawn on their edges
+          col += vec3(0.16, 0.16, 0.22) * milky * 0.32 * night;
+          // clouds: moon- and dawn-lit by night, white by day, gilded at golden hour
           float cl = clouds(d, uTime);
-          vec3 cloudCol = vec3(0.012, 0.012, 0.022) + moonGlow * 2.5 + dawn * 0.7;
-          col = mix(col, cloudCol, cl * 0.8);
+          vec3 cloudCol = mix(vec3(0.012, 0.012, 0.022) + moonGlow * 2.5, vec3(0.85, 0.86, 0.9), uDay) + warm * 0.9;
+          col = mix(col, cloudCol, cl * mix(0.8, 0.9, uDay));
           col += (hash3(d * 900.0) - 0.5) * 0.0012; // dither against banding
           gl_FragColor = vec4(col, 1.0);
         }`,
@@ -178,8 +193,8 @@ function sky(scene: THREE.Scene, mobile: boolean) {
   dome.renderOrder = -2;
   group.add(dome);
 
-  // stars: many faint, few bright, warm to blue, crowded along the Milky Way
-  const n = Math.round((mobile ? 1800 : 4000) * QL.particles);
+  // stars over the whole sphere: the sky turns, so what is below the horizon now rises later
+  const n = Math.round((mobile ? 2800 : 6000) * QL.particles);
   const pos = new Float32Array(n * 3), mag = new Float32Array(n), seed = new Float32Array(n), col = new Float32Array(n * 3);
   const temps = [new THREE.Color(0xa9c3ff), new THREE.Color(0xfff6ea), new THREE.Color(0xffd29a)];
   const v = new THREE.Vector3(), c = new THREE.Color();
@@ -189,7 +204,6 @@ function sky(scene: THREE.Scene, mobile: boolean) {
     } while (v.lengthSq() > 1 || v.lengthSq() < 1e-4);
     v.normalize();
     if (i % 5 < 2) v.addScaledVector(BAND, -v.dot(BAND) * rand(0.75, 1)).normalize();
-    if (v.y < -0.04) v.y = -v.y;
     v.multiplyScalar(470); // inside the dome, behind the far ridge
     pos.set([v.x, v.y, v.z], i * 3);
     mag[i] = 0.12 + Math.pow(Math.random(), 5) * 1.5;
@@ -203,22 +217,23 @@ function sky(scene: THREE.Scene, mobile: boolean) {
   g.setAttribute('aMag', new THREE.BufferAttribute(mag, 1));
   g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
   g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+  const uNight = { value: 1 };
   const stars = new THREE.Points(
     g,
     new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uTime: time, uPx: { value: mobile ? 0.85 : 1 } },
-      vertexShader: `uniform float uTime; uniform float uPx; attribute float aMag; attribute float aSeed; attribute vec3 aCol;
+      uniforms: { uTime: time, uPx: { value: mobile ? 0.85 : 1 }, uNight },
+      vertexShader: `uniform float uTime; uniform float uPx; uniform float uNight; attribute float aMag; attribute float aSeed; attribute vec3 aCol;
         varying vec3 vCol; varying float vA;
         ${SKY_NOISE}
         void main(){
-          vec3 d = normalize(position);
+          vec3 d = normalize(mat3(modelMatrix) * position); // world direction: the starfield rotates
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           float twinkle = 0.7 + 0.3 * sin(uTime * (1.2 + aSeed * 3.0) + aSeed * 60.0);
           float extinction = smoothstep(-0.02, 0.28, d.y); // thicker air near the horizon
-          vA = aMag * twinkle * extinction * (1.0 - 0.9 * clouds(d, uTime));
+          vA = aMag * twinkle * extinction * (1.0 - 0.9 * clouds(d, uTime)) * uNight;
           vCol = aCol;
           gl_PointSize = uPx * (1.6 + aMag * 2.8);
         }`,
@@ -232,17 +247,17 @@ function sky(scene: THREE.Scene, mobile: boolean) {
     }),
   );
   stars.renderOrder = -1;
-  group.add(stars);
+  const starfield = new THREE.Group();
+  starfield.add(stars);
+  group.add(starfield);
 
   const sun = sprite(0xffb070, 150, 0.9);
-  sun.position.set(0, 4, -400);
-  const moonDisc = new THREE.Mesh(new THREE.CircleGeometry(5, 48), new THREE.MeshBasicMaterial({ map: moonTexture(), transparent: true, depthWrite: false, fog: false }));
-  moonDisc.position.copy(MOON_POS);
-  moonDisc.lookAt(0, 0, 0);
+  const sunMat = sun.material as THREE.SpriteMaterial;
+  const moonMat = new THREE.MeshBasicMaterial({ map: moonTexture(), transparent: true, depthWrite: false, fog: false });
+  const moonDisc = new THREE.Mesh(new THREE.CircleGeometry(5, 48), moonMat);
   const halo = sprite(0xb8c8ff, 20, 0.5);
-  halo.position.copy(MOON_POS);
   const aureole = sprite(0x7f90c8, 80, 0.16);
-  aureole.position.copy(MOON_POS);
+  const moonParts = [moonDisc, halo, aureole];
   group.add(sun, aureole, halo, moonDisc);
 
   // mountains in layers: a hazy far range behind the black near ridge
@@ -251,20 +266,76 @@ function sky(scene: THREE.Scene, mobile: boolean) {
     shape.moveTo(-700, -20);
     for (let x = -700; x <= 700; x += 10) shape.lineTo(x, y(x));
     shape.lineTo(700, -20);
-    const ridge = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color, fog: false }));
+    const mat = new THREE.MeshBasicMaterial({ color, fog: false });
+    const ridge = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat);
     ridge.position.set(0, 0, z);
     ridge.renderOrder = -1;
     scene.add(ridge);
+    return mat;
   };
-  ridgeAt(-430, 0x1a1828, (x) => 34 + 20 * Math.sin(x * 0.007 + 2) + 9 * Math.sin(x * 0.023) + 4 * Math.sin(x * 0.09 + 0.5));
-  ridgeAt(-340, 0x06050a, (x) => 22 + 14 * Math.sin(x * 0.011) + 8 * Math.sin(x * 0.037 + 1) + 3 * Math.sin(x * 0.13));
+  const ridges = [
+    { mat: ridgeAt(-430, 0x1a1828, (x) => 34 + 20 * Math.sin(x * 0.007 + 2) + 9 * Math.sin(x * 0.023) + 4 * Math.sin(x * 0.09 + 0.5)), night: new THREE.Color(0x1a1828), day: new THREE.Color(0x9aa8bc), gold: new THREE.Color(0x9a7a84) },
+    { mat: ridgeAt(-340, 0x06050a, (x) => 22 + 14 * Math.sin(x * 0.011) + 8 * Math.sin(x * 0.037 + 1) + 3 * Math.sin(x * 0.13)), night: new THREE.Color(0x06050a), day: new THREE.Color(0x66727a), gold: new THREE.Color(0x5a4440) },
+  ];
 
   scene.add(group);
-  return { group, time };
+
+  const q = new THREE.Quaternion(), axis = new THREE.Vector3(...POLE), fwd = new THREE.Vector3(0, 0, 1), tmp = new THREE.Vector3();
+  const sunWhite = new THREE.Color(0xfff1d6), sunOrange = new THREE.Color(0xffb070);
+  return {
+    group,
+    time,
+    /** Sky state from daylight.skyAt(). */
+    set(s: { sun: Vec3; moon: Vec3; day: number; golden: number; night: number }) {
+      u.uSun.value.set(...s.sun);
+      u.uMoon.value.set(...s.moon);
+      u.uDay.value = s.day;
+      u.uGold.value = s.golden;
+      uNight.value = s.night;
+      sun.position.copy(u.uSun.value).multiplyScalar(400);
+      sun.visible = s.sun[1] > -0.12;
+      sunMat.color.copy(sunWhite).lerp(sunOrange, s.golden);
+      sunMat.opacity = 0.06 * s.day + 0.22 * s.golden;
+      const moonUp = THREE.MathUtils.smoothstep(s.moon[1], -0.03, 0.04) * (0.25 + 0.75 * s.night);
+      tmp.copy(u.uMoon.value).multiplyScalar(340);
+      for (const m of moonParts) m.position.copy(tmp);
+      moonDisc.quaternion.setFromUnitVectors(fwd, tmp.clone().negate().normalize());
+      moonMat.opacity = moonUp;
+      (halo.material as THREE.SpriteMaterial).opacity = 0.5 * moonUp * s.night;
+      (aureole.material as THREE.SpriteMaterial).opacity = 0.16 * moonUp * s.night;
+      for (const r of ridges) r.mat.color.copy(r.night).lerp(r.day, s.day).lerp(r.gold, s.golden * 0.6);
+    },
+    /** Turn the starry sky about the celestial pole (radians); the Milky Way turns with it. */
+    spin(angle: number) {
+      q.setFromAxisAngle(axis, angle);
+      starfield.quaternion.copy(q);
+      u.uBand.value.copy(BAND).applyQuaternion(q);
+    },
+  };
 }
 
 function exterior(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean) {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x0d0c10, roughness: 1 }));
+  // dry Tarija ground: ochre earth with tufts of grass; world.ts darkens it by night through `color`
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: canvasTex((g, s) => {
+      g.fillStyle = '#6b5a43';
+      g.fillRect(0, 0, s, s);
+      g.filter = 'blur(10px)';
+      for (let i = 0; i < 40; i++) {
+        g.fillStyle = `hsla(${rand(30, 85)},${rand(15, 35)}%,${rand(22, 40)}%,0.45)`;
+        g.beginPath();
+        g.arc(Math.random() * s, Math.random() * s, rand(s * 0.04, s * 0.14), 0, Math.PI * 2);
+        g.fill();
+      }
+      g.filter = 'none';
+      speckle(g, s, 900, '58,70,34', 0.55, [0.6, 1.8]);
+      speckle(g, s, 500, '120,104,70', 0.4, [0.5, 1.4]);
+      speckle(g, s, 300, '30,24,16', 0.4, [0.5, 1.6]);
+    }, 150, 150),
+    color: 0x2a2730,
+    roughness: 1,
+  });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.05;
   ground.receiveShadow = true;
@@ -302,7 +373,7 @@ function exterior(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean) {
   out.add(path);
 
   const wind = { value: 0 };
-  trees(out, mobile, wind);
+  const footprints = trees(out, mobile, wind);
 
   // colonial iron street lamps leading to the door
   const iron = new THREE.MeshStandardMaterial({ color: 0x1a1612, metalness: 0.65, roughness: 0.45 });
@@ -312,11 +383,15 @@ function exterior(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean) {
   );
   const poolMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffa95a, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false });
   const street = new THREE.Group();
+  const glows: THREE.Sprite[] = [];
+  // the street lamps get their own glass so daylight can switch them off without dimming the closing lantern
+  const glass = (lanternModel(iron).children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material.clone();
   for (const z of [4, 9, 14]) {
     for (const x of [-3.2, 3.2]) {
       const p = new THREE.Mesh(post, iron);
       p.position.set(x, 0, z);
       const lamp = lanternModel(iron);
+      (lamp.children[0] as THREE.Mesh).material = glass;
       lamp.scale.setScalar(0.8);
       lamp.position.set(x, 3.35, z);
       const glow = sprite(0xffc27a, 0.6, 0.9);
@@ -326,6 +401,7 @@ function exterior(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean) {
       pool.position.set(x, 0.1, z);
       street.add(p, lamp, pool);
       out.add(glow);
+      glows.push(glow);
     }
   }
   // six lamps of a dozen parts each, drawn as three meshes (iron, glass, pools)
@@ -335,7 +411,9 @@ function exterior(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean) {
   const lampLight = new THREE.PointLight(0xffb36b, 10, 0, 2);
   lampLight.position.set(0, 2.8, 9);
   scene.add(lampLight);
-  return { wind };
+  for (const z of [4, 9, 14]) for (const x of [-3.2, 3.2]) footprints.push({ x, z, r: 0.45, h: 3 });
+  const contact = contactShadows(out, footprints);
+  return { wind, lamps: { glass, glows, poolMat, light: lampLight }, groundMat, contact };
 }
 
 /** One mesh per material for a static group: fewer draw calls. Source meshes need position/normal/uv. */
@@ -463,7 +541,8 @@ function sway(mat: THREE.Material, wind: { value: number }, amount: number) {
 
 /** Molles (broad, drooping) and eucalyptus (tall, open crown), a few generated variants each, instanced. */
 function trees(scene: THREE.Object3D, mobile: boolean, wind: { value: number }) {
-  const bark = new THREE.MeshStandardMaterial({
+  // Lambert, not Standard: foliage and bark are matte, and the white room environment made the cards shine like plastic
+  const bark = new THREE.MeshLambertMaterial({
     map: canvasTex((g, s) => {
       g.fillStyle = '#3b2e24';
       g.fillRect(0, 0, s, s);
@@ -477,7 +556,6 @@ function trees(scene: THREE.Object3D, mobile: boolean, wind: { value: number }) 
         g.stroke();
       }
     }, 1, 2, 256),
-    roughness: 0.95,
   });
   sway(bark, wind, 0.02);
   // a sprig: thin twigs with narrow leaves along them, on transparent ground
@@ -517,9 +595,23 @@ function trees(scene: THREE.Object3D, mobile: boolean, wind: { value: number }) 
   const VARIANTS = 3;
   // every tree placed so far, all species: a minimum spacing keeps the wood even instead of clumped
   const placed: THREE.Vector2[] = [];
+  const footprints: { x: number; z: number; r: number; h: number }[] = [];
   species.forEach((sp) => {
-    const leaves = new THREE.MeshStandardMaterial({ map: sp.tex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 });
+    const leaves = new THREE.MeshLambertMaterial({ map: sp.tex, alphaTest: 0.4, side: THREE.DoubleSide });
     sway(leaves, wind, 0.03);
+    // leaves lit from behind glow yellow-green instead of going black
+    // shortcut: only the first directional light (sun or moon) shines through; it is the only one outdoors
+    const swayCompile = leaves.onBeforeCompile;
+    leaves.onBeforeCompile = (sh, rd) => {
+      swayCompile.call(leaves, sh, rd);
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `#if NUM_DIR_LIGHTS > 0
+          outgoingLight += diffuseColor.rgb * vec3(1.0, 1.05, 0.7) * directionalLights[0].color * max(-dot(normal, directionalLights[0].direction), 0.0) * 0.3;
+        #endif
+        #include <opaque_fragment>`,
+      );
+    };
     for (let v = 0; v < VARIANTS; v++) {
       const tree = growTree(sp);
       const count = Math.ceil(sp.n / VARIANTS);
@@ -534,9 +626,10 @@ function trees(scene: THREE.Object3D, mobile: boolean, wind: { value: number }) 
         } while ((heroCam.distanceTo(new THREE.Vector2(x, z)) < 8 || placed.some((p) => p.distanceTo(new THREE.Vector2(x, z)) < 4.2)) && ++tries < 40);
         placed.push(new THREE.Vector2(x, z));
         const s = rand(0.85, 1.25);
+        footprints.push({ x, z, r: sp.leafSize * 2.2 * s, h: (sp.trunk + 4) * s });
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand(0, Math.PI * 2));
         m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * rand(0.9, 1.1), s));
-        tint.setHSL(rand(0.05, 0.12), 0.25, rand(0.62, 0.8));
+        tint.setHSL(rand(0.14, 0.24), 0.18, rand(0.55, 0.72)); // olive to yellow-green, tree by tree
         for (const p of parts) p.setMatrixAt(i, m);
         parts[1].setColorAt(i, tint);
       }
@@ -547,6 +640,52 @@ function trees(scene: THREE.Object3D, mobile: boolean, wind: { value: number }) 
       }
     }
   });
+  return footprints;
+}
+
+type Footprint = { x: number; z: number; r: number; h: number; l?: number };
+/**
+ * Soft dark discs on the ground under trees, lamps and the chapel: they anchor everything at every tier,
+ * including low/mid where there is no shadow map. By day they lean away from the sun and stretch as it drops.
+ */
+function contactShadows(out: THREE.Object3D, fps: Footprint[]) {
+  fps.push({ x: 0, z: NAVE.back / 2, r: NAVE.w / 2 + 3, h: 12, l: -NAVE.back / 2 + 3 });
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,0.5)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x000000, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.25, polygonOffset: true, polygonOffsetFactor: -2 });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat, fps.length);
+  mesh.renderOrder = 1; // after the ground, before the lamp pools
+  out.add(mesh);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+  function update(sun: [number, number, number], day: number) {
+    const flat = Math.hypot(sun[0], sun[2]) || 1;
+    const dx = -sun[0] / flat, dz = -sun[2] / flat;
+    const low = day * (1 - Math.max(sun[1], 0)); // 0 at noon or night, up to 1 with the sun on the horizon
+    fps.forEach((f, i) => {
+      if (f.l) {
+        // the chapel: an oval that only slides a little, its outline stays put
+        p.set(f.x + dx * 3 * low, 0.03, f.z + dz * 3 * low);
+        q.identity();
+        sc.set(f.r * 2, 1, f.l * 2);
+      } else {
+        const shift = f.h * 0.3 * low;
+        p.set(f.x + dx * shift, 0.03, f.z + dz * shift);
+        q.setFromAxisAngle(Y, Math.atan2(dx, dz));
+        sc.set(f.r * 2, 1, f.r * 2 * (1 + 1.2 * low));
+      }
+      mesh.setMatrixAt(i, m.compose(p, q, sc));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  update([0, -1, 0], 0);
+  return { mat, update };
 }
 
 // ---- procedural textures (no downloads): drawn once on a canvas, tiled with `repeat`
@@ -1679,13 +1818,14 @@ function valley(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean, time: 
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
+  const cityNight = { value: 1 }; // daylight switches the town off
   const city = new THREE.Points(
     g,
     new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uTime: time },
+      uniforms: { uTime: time, uNight: cityNight },
       vertexShader: `uniform float uTime; attribute vec3 aCol; attribute float aSize; varying vec3 vCol; varying float vA;
         void main(){
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -1697,10 +1837,10 @@ function valley(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean, time: 
           vA = shimmer * min(px, 1.0); // far lamps dim instead of shrinking below a pixel
           vCol = aCol;
         }`,
-      fragmentShader: `varying vec3 vCol; varying float vA;
+      fragmentShader: `uniform float uNight; varying vec3 vCol; varying float vA;
         void main(){
           float r = length(gl_PointCoord - 0.5) * 2.0;
-          float a = (exp(-r * r * 10.0) + 0.25 * exp(-r * r * 2.5)) * vA;
+          float a = (exp(-r * r * 10.0) + 0.25 * exp(-r * r * 2.5)) * vA * uNight;
           if (a < 0.01) discard;
           gl_FragColor = vec4(vCol * a * 1.4, 1.0);
         }`,
@@ -1739,7 +1879,7 @@ function valley(scene: THREE.Scene, out: THREE.Object3D, mobile: boolean, time: 
   lantern.position.set(2.1, 28.9, -64.5);
   scene.add(lantern);
 
-  return { net, lantern, hubGlow };
+  return { net, lantern, hubGlow, cityNight, cityGlow: glowMat };
 }
 
 function dust(scene: THREE.Object3D, mobile: boolean) {
@@ -1784,6 +1924,10 @@ export function build(scene: THREE.Scene, mobile: boolean, q: Quality = Q.high) 
   statues(inside);
   const w = {
     skyGroup: sk.group,
+    sky: sk,
+    lamps: ext.lamps,
+    ground: ext.groundMat,
+    contact: ext.contact,
     door,
     skyTime: sk.time,
     outside,
